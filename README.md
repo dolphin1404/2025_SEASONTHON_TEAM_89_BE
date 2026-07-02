@@ -93,6 +93,11 @@ class Development(Config):
     # ml/phishing-classifier 학습 파이프라인의 import_csv.py 가 data/inbox/*.csv 를 glob 하므로,
     # 운영 시 이 값을 그 inbox 로 지정하거나 해당 디렉터리로 rsync 한다.
     ML_INBOX_DIR=/srv/ml/phishing-classifier/data/inbox
+
+    # 온디바이스 모델 정적 서빙 디렉터리 (없으면 <repo>/model)
+    # /model/<filename> 경로로 이 디렉터리의 파일을 그대로 서빙한다. 시작 시 자동 생성.
+    # 운영 시 서버의 실제 배포 경로(예: /model)로 지정하고 그곳에 scp 로 모델을 올린다.
+    MODEL_DIR=/model
 ```
 
 ## Ollama 및 Gemma 3:4B 설치 가이드
@@ -136,6 +141,57 @@ ollama list
 ollama create fraud-detector -f ./Modelfile
 ```
 
+
+## 모델 파일 배포 (온디바이스 SLLM)
+
+안드로이드 앱은 온디바이스 LLM 번들을 서버에서 정적으로 내려받는다. 서버는 `MODEL_DIR`
+디렉터리를 `/model` 경로에 그대로 서빙하며, 운영자는 SSH(scp)로 이 디렉터리에 직접 파일을 올린다.
+
+### 서빙 URL 형식
+
+```
+https://wiheome.ajb.kr/model/<filename>
+```
+
+예) `MODEL_DIR/hyperclovax-seed-0.5b-it-int4.task` →
+`https://wiheome.ajb.kr/model/hyperclovax-seed-0.5b-it-int4.task`
+
+### MODEL_DIR 설정
+
+- 환경변수 `MODEL_DIR` 로 서빙 디렉터리를 지정한다 (예: `MODEL_DIR=/model`).
+- 지정하지 않으면 리포 루트의 `<repo>/model` 을 사용한다.
+- 앱 시작 시 `os.makedirs(..., exist_ok=True)` 로 자동 생성하므로, 비어 있거나
+  아직 없어도 서버는 크래시하지 않는다.
+
+### scp 업로드 예시
+
+```sh
+# 로컬의 모델 번들을 서버 배포 디렉터리(/model)로 업로드
+scp ./hyperclovax-seed-0.5b-it-int4.task \
+    user@wiheome.ajb.kr:/model/
+
+# 업로드 후 무결성 확인 (서버에서)
+sha256sum /model/hyperclovax-seed-0.5b-it-int4.task
+```
+
+### 현재 배포 파일
+
+| 파일명 | 크기(bytes) | SHA-256 |
+| --- | --- | --- |
+| `hyperclovax-seed-0.5b-it-int4.task` | 302,769,416 | `a532af447602fd40a4c5938f4d09e5797321c00e48a3d352e88ff6e0a4d1dfc4` |
+
+### 라이선스 고지
+
+HyperCLOVA X SEED 파생 모델을 배포하는 경우, 라이선스 고지
+( https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B )
+사본을 `MODEL_DIR` 에 함께 둘 것. (`model/NOTICE` 참고)
+
+### HTTP Range(부분 다운로드) 관련 주의
+
+현재 설치된 `starlette 0.27.0` 의 `StaticFiles`(`FileResponse`)는 HTTP `Range` 요청을
+지원하지 않는다 — `Range` 헤더를 무시하고 항상 `200` 으로 전체 파일을 스트리밍한다.
+따라서 앱이 `.part` 로 이어받기(206 Partial Content)를 시도해도 서버는 처음부터 다시 보낸다.
+**전체 다운로드는 정상 동작**하며, 이어받기가 필요하면 `starlette>=0.36` 으로 업그레이드해야 한다.
 
 ## 실행법
 
